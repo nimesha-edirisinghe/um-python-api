@@ -1,0 +1,422 @@
+openapi: 3.0.3
+info:
+  title: User Management API
+  description: |
+    User Management API providing OAuth2 authentication, user registration, and profile management.
+
+    ## Features
+    - User registration with email/password
+    - OAuth2 password flow authentication with JWT tokens
+    - Protected profile retrieval and updates
+    - Health check endpoint for monitoring
+
+    ## Security
+    - Passwords hashed with bcrypt
+    - JWT tokens expire after 1 hour
+    - Email and password validation
+    - Weak password rejection
+  version: 1.0.0
+  contact:
+    name: API Support
+    email: support@example.com
+
+servers:
+  - url: http://localhost:8000
+    description: Local development server
+  - url: https://api.example.com
+    description: Production server
+
+tags:
+  - name: Authentication
+    description: User authentication endpoints
+  - name: Users
+    description: User registration and profile management
+  - name: Health
+    description: System health and monitoring
+
+paths:
+  /login/access-token:
+    post:
+      tags:
+        - Authentication
+      summary: Login for access token
+      description: |
+        Authenticate user with email and password to receive a JWT access token.
+        Uses OAuth2 password flow standard.
+
+        **Security Events Logged**: Failed and successful login attempts
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required:
+                - username
+                - password
+              properties:
+                username:
+                  type: string
+                  format: email
+                  description: User's email address
+                  example: user@example.com
+                password:
+                  type: string
+                  format: password
+                  description: User's password
+                  example: SecurePassword123
+                grant_type:
+                  type: string
+                  description: OAuth2 grant type
+                  default: password
+                scope:
+                  type: string
+                  description: OAuth2 scopes (not used in MVP)
+                  default: ""
+      responses:
+        '200':
+          description: Login successful, JWT token returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '400':
+          description: Invalid credentials or inactive account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+              examples:
+                invalid_credentials:
+                  summary: Invalid email or password
+                  value:
+                    detail: Incorrect email or password
+                inactive_account:
+                  summary: Account is inactive
+                  value:
+                    detail: Inactive user account
+        '422':
+          description: Validation error (malformed request)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+
+  /users/signup:
+    post:
+      tags:
+        - Users
+      summary: Register new user
+      description: |
+        Create a new user account with email, password, and full name.
+
+        **Validation**:
+        - Email: Valid format, max 255 characters, unique
+        - Password: Min 8 characters, not in weak password list
+        - Full name: Max 100 characters, non-empty
+
+        **Security Events Logged**: User registration events
+      operationId: signup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+      responses:
+        '201':
+          description: User created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          description: Validation error or duplicate email
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+              examples:
+                duplicate_email:
+                  summary: Email already registered
+                  value:
+                    detail: Email already registered
+                weak_password:
+                  summary: Password too weak
+                  value:
+                    detail: Password is too common, please choose a stronger password
+                invalid_email:
+                  summary: Invalid email format
+                  value:
+                    detail: Invalid email format
+        '422':
+          description: Validation error (field constraints)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+
+  /users/me:
+    get:
+      tags:
+        - Users
+      summary: Get current user profile
+      description: |
+        Retrieve the authenticated user's profile information.
+
+        **Authentication Required**: Yes (JWT token)
+
+        **Note**: password_hash is never included in response
+      operationId: get_current_user
+      security:
+        - OAuth2PasswordBearer: []
+      responses:
+        '200':
+          description: User profile retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          description: Not authenticated or invalid/expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+              examples:
+                missing_token:
+                  summary: No authentication token provided
+                  value:
+                    detail: Not authenticated
+                expired_token:
+                  summary: Token has expired
+                  value:
+                    detail: Token expired
+                invalid_token:
+                  summary: Token is invalid
+                  value:
+                    detail: Could not validate credentials
+
+    patch:
+      tags:
+        - Users
+      summary: Update current user profile
+      description: |
+        Update the authenticated user's profile information.
+
+        **Authentication Required**: Yes (JWT token)
+
+        **Updatable Fields**: full_name only
+
+        **Security**: Users cannot update is_active, is_superuser, email, or other sensitive fields
+      operationId: update_current_user
+      security:
+        - OAuth2PasswordBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: User profile updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          description: Validation error (invalid full_name)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Not authenticated or invalid/expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '422':
+          description: Validation error (field constraints)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+
+  /users/open:
+    post:
+      tags:
+        - Health
+      summary: Health check endpoint
+      description: |
+        Unprotected endpoint for verifying API availability.
+
+        **Authentication Required**: No
+
+        **Purpose**: Monitoring and health checks
+
+        **Performance Target**: <100ms response time
+      operationId: health_check
+      responses:
+        '200':
+          description: API is available and responding
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  message:
+                    type: string
+                    example: API is available
+
+components:
+  schemas:
+    UserCreate:
+      type: object
+      required:
+        - email
+        - password
+        - full_name
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          description: User's email address (case-insensitive, unique)
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          description: User's password (min 8 chars, not in weak password list)
+          example: SecurePassword123
+        full_name:
+          type: string
+          maxLength: 100
+          minLength: 1
+          description: User's full display name (supports Unicode)
+          example: John Doe
+
+    UserUpdate:
+      type: object
+      properties:
+        full_name:
+          type: string
+          maxLength: 100
+          minLength: 1
+          nullable: true
+          description: Updated full name (optional)
+          example: Jane Doe
+
+    UserResponse:
+      type: object
+      required:
+        - id
+        - email
+        - full_name
+        - is_active
+        - is_superuser
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique user identifier
+          example: 550e8400-e29b-41d4-a716-446655440000
+        email:
+          type: string
+          format: email
+          description: User's email address (lowercase)
+          example: user@example.com
+        full_name:
+          type: string
+          description: User's full display name
+          example: John Doe
+        is_active:
+          type: boolean
+          description: Whether user account is active
+          example: true
+        is_superuser:
+          type: boolean
+          description: Whether user has superuser privileges
+          example: false
+        created_at:
+          type: string
+          format: date-time
+          description: Timestamp when user was created (UTC)
+          example: "2025-11-19T10:30:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          description: Timestamp of last update (UTC)
+          example: "2025-11-19T10:30:00Z"
+
+    Token:
+      type: object
+      required:
+        - access_token
+        - token_type
+      properties:
+        access_token:
+          type: string
+          description: JWT access token (expires in 1 hour)
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        token_type:
+          type: string
+          description: Token type (always "bearer")
+          example: bearer
+          default: bearer
+
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                $ref: '#/components/schemas/ValidationError'
+          description: Error details (string or validation errors)
+
+    ValidationError:
+      type: object
+      required:
+        - loc
+        - msg
+        - type
+      properties:
+        loc:
+          type: array
+          items:
+            oneOf:
+              - type: string
+              - type: integer
+          description: Error location (field path)
+        msg:
+          type: string
+          description: Error message
+        type:
+          type: string
+          description: Error type
+
+  securitySchemes:
+    OAuth2PasswordBearer:
+      type: oauth2
+      flows:
+        password:
+          tokenUrl: /login/access-token
+          scopes: {}
+      description: |
+        OAuth2 password flow with JWT tokens.
+
+        **Token Lifetime**: 1 hour
+
+        **Usage**: Include token in Authorization header: `Authorization: Bearer <token>`
+
+security: []  # No global security, applied per-endpoint
